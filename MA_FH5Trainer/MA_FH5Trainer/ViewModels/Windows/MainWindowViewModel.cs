@@ -39,6 +39,8 @@ public partial class MainWindowViewModel : ObservableObject
 
     public ObservableCollection<GlobalHotkey> Hotkeys { get; } = [];
 
+    public Array GamepadButtons => Enum.GetValues(typeof(GamepadButton));
+
     private const double WindowCornerRadiusSize = 7.5;
 
     [ObservableProperty]

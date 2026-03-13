@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+﻿using System.Threading;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -63,6 +64,7 @@ public static partial class HotkeysManager
             s_hookId = SetHook(s_lowLevelProc);
             if (s_hookId != IntPtr.Zero)
             {
+                StartGamepadPolling();
                 return true;
             }
 
@@ -70,13 +72,13 @@ public static partial class HotkeysManager
             {
                 return false;
             }
-                
+
             bool result = false;
-            Task.Delay(500).ContinueWith(_ => 
+            Task.Delay(500).ContinueWith(_ =>
             {
                 result = AttemptHookSetup();
             });
-                    
+
             return result;
 
         }
@@ -85,14 +87,14 @@ public static partial class HotkeysManager
             if (s_hookRetryCount < MAX_HOOK_RETRIES)
             {
                 bool result = false;
-                Task.Delay(500).ContinueWith(_ => 
+                Task.Delay(500).ContinueWith(_ =>
                 {
                     result = AttemptHookSetup();
                 });
-                    
+
                 return result;
             }
-                
+
             MessageBox.Show($"Exception setting up hotkeys: {ex.Message}",
                 "MA_FH5Trainer - Error", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
@@ -129,18 +131,20 @@ public static partial class HotkeysManager
             {
                 bool result = UnhookWindowsHookEx(s_hookId);
                 int error = Marshal.GetLastWin32Error();
-                    
+
                 if (!result && error != 0)
                 {
                     return false;
                 }
-                    
+
                 s_hookId = IntPtr.Zero;
+                s_gamepadCts?.Cancel();
                 return true;
             }
             catch (Exception)
             {
                 s_hookId = IntPtr.Zero;
+                s_gamepadCts?.Cancel();
                 return false;
             }
         }
@@ -184,7 +188,7 @@ public static partial class HotkeysManager
                         {
                             continue;
                         }
-                            
+
                         hotkey.IsPressed = true;
                         while (Keyboard.IsKeyDown(hotkey.Key))
                         {
@@ -210,22 +214,80 @@ public static partial class HotkeysManager
         }
     }
 
+    private static CancellationTokenSource s_gamepadCts;
+
+    private static void StartGamepadPolling()
+    {
+        s_gamepadCts?.Cancel();
+        s_gamepadCts = new CancellationTokenSource();
+        var token = s_gamepadCts.Token;
+
+        Task.Run(async () =>
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    XInput.XINPUT_STATE state;
+                    // Poll player 1 (index 0)
+                    if (XInput.GetState(0, out state) == 0) // ERROR_SUCCESS
+                    {
+                        var buttons = state.Gamepad.wButtons;
+
+                        foreach (var hotkey in s_hotkeys)
+                        {
+                            if (hotkey.GamepadButton != GamepadButton.None && hotkey.CanExecute)
+                            {
+                                bool isPressed = (buttons & (ushort)hotkey.GamepadButton) == (ushort)hotkey.GamepadButton;
+
+                                if (isPressed && !hotkey.IsPressed)
+                                {
+                                    hotkey.IsPressed = true;
+                                    var capturedHotkey = hotkey;
+                                    Task.Run(async () =>
+                                    {
+                                        while (capturedHotkey.IsPressed)
+                                        {
+                                            Application.Current.Dispatcher.Invoke(() => capturedHotkey.Callback());
+                                            await Task.Delay(capturedHotkey.Interval);
+                                        }
+                                    });
+                                }
+                                else if (!isPressed && hotkey.IsPressed)
+                                {
+                                    hotkey.IsPressed = false;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    // ignored
+                }
+
+                await Task.Delay(16); // ~60 Hz
+            }
+        }, token);
+    }
+
+
     private static IntPtr SetHook(LowLevelKeyboardProc proc)
     {
         using var curProcess = Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule;
-            
+
         if (curModule == null)
         {
             return IntPtr.Zero;
         }
-            
+
         IntPtr moduleHandle = GetModuleHandle(curModule.ModuleName);
         if (moduleHandle == IntPtr.Zero)
         {
             return IntPtr.Zero;
         }
-            
+
         const int WH_KEYBOARD_LL = 13;
         IntPtr hookId = SetWindowsHookEx(WH_KEYBOARD_LL, proc, moduleHandle, 0);
         return hookId;
@@ -237,10 +299,10 @@ public static partial class HotkeysManager
         {
             return CallNextHookEx(s_hookId, nCode, wParam, lParam);
         }
-            
+
         const int WM_KEYDOWN = 0x0100;
         const int WM_SYSKEYDOWN = 0x0104;
-                
+
         int msgType = wParam.ToInt32();
         if (msgType != WM_KEYDOWN && msgType != WM_SYSKEYDOWN)
         {
@@ -254,7 +316,7 @@ public static partial class HotkeysManager
 
         return CallNextHookEx(s_hookId, nCode, wParam, lParam);
     }
-        
+
     #region Native Methods
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
