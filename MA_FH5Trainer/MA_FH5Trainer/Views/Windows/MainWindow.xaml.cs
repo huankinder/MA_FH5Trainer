@@ -26,7 +26,7 @@ public partial class MainWindow
         ViewModel.MakeExpandersView();
         InitializeComponent();
     }
-    
+
     protected override void OnClosed(EventArgs e)
     {
         HotkeysManager.ShutdownSystemHook();
@@ -108,15 +108,11 @@ public partial class MainWindow
             MessageBox.Show("No hotkey selected", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        
-        if (HotkeysManager.CheckExists(HotKeyBox.HotKey.Key, HotKeyBox.HotKey.ModifierKeys))
-        {
-            MessageBox.Show("Hotkey already exists!", "Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        
+
+
         hotkey.Key = HotKeyBox.HotKey.Key;
         hotkey.Modifier = HotKeyBox.HotKey.ModifierKeys;
+        hotkey.GamepadButton = GamepadComboBox.SelectedItem is GamepadButton btn ? btn : GamepadButton.None;
         hotkey.Hotkey = HotKeyBox.HotKey;
     }
 
